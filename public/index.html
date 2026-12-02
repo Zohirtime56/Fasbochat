@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ZChat</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#f0f2f5;color:#1c1e21}
+header{background:#1877f2;color:#fff;padding:10px 14px;font-weight:bold;display:flex;justify-content:space-between}
+nav{display:flex;background:#fff;border-bottom:1px solid #ddd;position:sticky;top:0}
+nav button{flex:1;padding:12px 4px;border:0;background:none;font-size:15px}nav button.on{border-bottom:3px solid #1877f2;color:#1877f2}
+main{max-width:640px;margin:auto;padding:10px;padding-bottom:70px}
+.card{background:#fff;border-radius:10px;padding:12px;margin-bottom:10px;box-shadow:0 1px 2px #0002}
+input,textarea{width:100%;padding:10px;border:1px solid #ccd;border-radius:8px;font-size:16px;margin:4px 0}
+button.b{background:#1877f2;color:#fff;border:0;border-radius:8px;padding:9px 14px;font-size:15px}
+button.g{background:#e4e6eb;color:#000;border:0;border-radius:8px;padding:7px 10px}
+.row{display:flex;gap:8px;align-items:center}.row>*{flex:0 0 auto}.row>.f{flex:1}
+.av{width:40px;height:40px;border-radius:50%;background:#1877f2;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:bold}
+.dot{width:10px;height:10px;border-radius:50%;background:#aaa;display:inline-block}.dot.on{background:#31a24c}
+.msgs{height:55vh;overflow:auto;background:#fff;border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:6px}
+.m{max-width:75%;padding:8px 12px;border-radius:16px;background:#e4e6eb;align-self:flex-start;word-wrap:break-word}
+.m.me{background:#1877f2;color:#fff;align-self:flex-end}.m small{display:block;opacity:.7;font-size:11px}
+.err{color:#c00}.muted{color:#777;font-size:13px}a.l{color:#1877f2;cursor:pointer}
+.cm{font-size:14px;padding:4px 0;border-top:1px solid #eee}
+</style></head><body>
+<div id="app"></div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+let token = localStorage.token, me = null, socket = null, tab = 'feed', chat = null, typingT = {};
+const $ = (s) => document.querySelector(s);
+const E = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k.startsWith('on') ? e.addEventListener(k.slice(2), v) : k.startsWith('data-') ? e.setAttribute(k, v) : k === 'class' ? e.className = v : e[k] = v;
+  kids.flat().forEach((c) => e.append(c == null ? '' : c));
+  return e;
+};
+const api = async (path, method = 'GET', body) => {
+  const r = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { logout(true); throw new Error('auth'); }
+  if (!r.ok) throw new Error(j.error || 'خطأ');
+  return j;
+};
+const av = (n) => E('div', { class: 'av' }, (n || '?')[0].toUpperCase());
+const tm = (t) => new Date(t).toLocaleString('ar-MA', { hour: '2-digit', minute: '2-digit', day: 'numeric', month: 'short' });
+
+function logout(silent) { if (!silent) api('/logout', 'POST').catch(() => {}); localStorage.removeItem('token'); token = null; if (socket) socket.disconnect(); render(); }
+
+function authView() {
+  let mode = 'login';
+  const root = E('main');
+  const draw = () => {
+    root.replaceChildren();
+    const u = E('input', { placeholder: 'اسم المستخدم (a-z, 0-9)', autocapitalize: 'none' });
+    const n = E('input', { placeholder: 'الاسم الظاهر' });
+    const p = E('input', { type: 'password', placeholder: 'كلمة المرور' });
+    const err = E('div', { class: 'err' });
+    const go = E('button', { class: 'b', onclick: async () => {
+      try {
+        const r = await fetch('/api/' + mode, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: u.value, name: n.value, password: p.value }) });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error);
+        token = j.token; localStorage.token = token; render();
+      } catch (e) { err.textContent = e.message; }
+    } }, mode === 'login' ? 'دخول' : 'تسجيل');
+    root.append(E('div', { class: 'card' }, E('h2', {}, 'ZChat'), u, mode === 'signup' ? n : '', p, err, go, ' ',
+      E('a', { class: 'l', onclick: () => { mode = mode === 'login' ? 'signup' : 'login'; draw(); } }, mode === 'login' ? 'ما عندكش حساب؟ سجل' : 'عندك حساب؟ دخول')));
+  };
+  draw(); return root;
+}
+
+async function feedView(box) {
+  const t = E('textarea', { placeholder: 'شنو كاتفكر فيه؟', rows: 2 });
+  box.append(E('div', { class: 'card' }, t, E('button', { class: 'b', onclick: async () => { if (t.value.trim()) { await api('/posts', 'POST', { text: t.value }); show(); } } }, 'نشر')));
+  const posts = await api('/feed');
+  if (!posts.length) box.append(E('div', { class: 'muted' }, 'ما كاين حتى منشور. زيد أصدقاء ولا انشر شي حاجة.'));
+  posts.forEach((p) => {
+    const ci = E('input', { placeholder: 'تعليق...' });
+    ci.addEventListener('keydown', async (e) => { if (e.key === 'Enter' && ci.value.trim()) { await api(`/posts/${p.id}/comments`, 'POST', { text: ci.value }); show(); } });
+    box.append(E('div', { class: 'card' },
+      E('div', { class: 'row' }, av(p.author.name), E('div', { class: 'f' }, E('b', {}, p.author.name), E('div', { class: 'muted' }, tm(p.created)))),
+      E('p', {}, p.text),
+      E('div', { class: 'row' }, E('button', { class: 'g', onclick: async () => { await api(`/posts/${p.id}/like`, 'POST'); show(); } }, (p.liked ? '💙 ' : '🤍 ') + p.likes),
+        p.user_id === me.id ? E('button', { class: 'g', onclick: async () => { await api('/posts/' + p.id, 'DELETE'); show(); } }, 'حذف') : ''),
+      p.comments.map((c) => E('div', { class: 'cm' }, E('b', {}, c.name + ': '), c.text)), ci));
+  });
+}
+
+async function friendsView(box) {
+  const s = E('input', { placeholder: 'قلب على شي واحد (اسم/username)' });
+  const res = E('div');
+  s.addEventListener('input', async () => {
+    res.replaceChildren();
+    if (s.value.length < 2) return;
+    (await api('/users?q=' + encodeURIComponent(s.value))).forEach((u) => res.append(E('div', { class: 'card row' }, av(u.name), E('div', { class: 'f' }, E('b', {}, u.name), E('div', { class: 'muted' }, '@' + u.username)),
+      E('button', { class: 'b', onclick: async (e) => { await api('/friends/request', 'POST', { id: u.id }); e.target.textContent = 'تصيفط'; } }, 'زيد'))));
+  });
+  box.append(E('div', { class: 'card' }, s), res);
+  const f = await api('/friends');
+  if (f.incoming.length) box.append(E('h3', {}, 'طلبات'), f.incoming.map((u) => E('div', { class: 'card row' }, av(u.name), E('div', { class: 'f' }, u.name),
+    E('button', { class: 'b', onclick: async () => { await api('/friends/accept', 'POST', { id: u.id }); show(); } }, 'قبول'),
+    E('button', { class: 'g', onclick: async () => { await api('/friends/remove', 'POST', { id: u.id }); show(); } }, 'رفض'))));
+  box.append(E('h3', {}, 'الأصدقاء (' + f.friends.length + ')'), f.friends.map((u) => E('div', { class: 'card row' }, av(u.name), E('div', { class: 'f' }, E('span', { class: 'dot' + (u.online ? ' on' : '') }), ' ', u.name),
+    E('button', { class: 'b', onclick: () => { chat = { type: 'dm', id: u.id, name: u.name }; tab = 'chats'; show(); } }, 'دردشة'),
+    E('button', { class: 'g', onclick: async () => { if (confirm('حذف؟')) { await api('/friends/remove', 'POST', { id: u.id }); show(); } } }, '✕'))));
+  if (f.outgoing.length) box.append(E('div', { class: 'muted' }, 'طلبات مرسلة: ' + f.outgoing.map((u) => u.name).join('، ')));
+}
+
+async function chatsView(box) {
+  if (chat) return chatRoom(box);
+  const [f, g] = await Promise.all([api('/friends'), api('/groups')]);
+  const gn = E('input', { placeholder: 'سمية مجموعة جديدة' });
+  const picks = f.friends.map((u) => ({ u, cb: E('input', { type: 'checkbox', style: 'width:auto' }) }));
+  box.append(E('div', { class: 'card' }, E('b', {}, 'مجموعة جديدة'), gn, picks.map((p) => E('label', { style: 'display:block' }, p.cb, ' ' + p.u.name)),
+    E('button', { class: 'b', onclick: async () => { if (!gn.value.trim()) return; await api('/groups', 'POST', { name: gn.value, members: picks.filter((p) => p.cb.checked).map((p) => p.u.id) }); show(); } }, 'إنشاء')));
+  box.append(E('h3', {}, 'الأصدقاء'), f.friends.map((u) => E('div', { class: 'card row', onclick: () => { chat = { type: 'dm', id: u.id, name: u.name }; show(); } }, av(u.name), E('div', { class: 'f' }, E('span', { class: 'dot' + (u.online ? ' on' : '') }), ' ', u.name))));
+  box.append(E('h3', {}, 'المجموعات'), g.map((x) => E('div', { class: 'card row', onclick: () => { chat = { type: 'group', id: x.id, name: x.name }; show(); } }, av(x.name), E('div', { class: 'f' }, x.name))));
+}
+
+async function chatRoom(box) {
+  const list = E('div', { class: 'msgs' });
+  const typ = E('div', { class: 'muted', style: 'height:18px' });
+  const add = (m) => {
+    const mine = m.from_id === me.id;
+    list.append(E('div', { class: 'm' + (mine ? ' me' : '') }, chat.type === 'group' && !mine ? E('small', {}, m.name) : '', m.text, E('small', {}, tm(m.created))));
+    list.scrollTop = list.scrollHeight;
+  };
+  const hist = await api(chat.type === 'dm' ? '/dm/' + chat.id : '/group/' + chat.id);
+  hist.forEach(add);
+  window.onMsg = (type, m) => {
+    if (type === 'dm' && chat.type === 'dm' && (m.from_id === chat.id || m.to_id === chat.id)) add(m);
+    if (type === 'gmsg' && chat.type === 'group' && m.group_id === chat.id) add(m);
+  };
+  window.onTyping = (from) => { if (chat.type === 'dm' && from === chat.id) { typ.textContent = chat.name + ' كيكتب...'; clearTimeout(typingT.t); typingT.t = setTimeout(() => typ.textContent = '', 2000); } };
+  const inp = E('input', { class: 'f', placeholder: 'اكتب رسالة...' });
+  const send = () => {
+    if (!inp.value.trim()) return;
+    socket.emit(chat.type === 'dm' ? 'dm' : 'gmsg', chat.type === 'dm' ? { to: chat.id, text: inp.value } : { group: chat.id, text: inp.value });
+    inp.value = '';
+  };
+  inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') send(); });
+  inp.addEventListener('input', () => { if (chat.type === 'dm') socket.emit('typing', { to: chat.id }); });
+  box.append(E('div', { class: 'row' }, E('button', { class: 'g', onclick: () => { chat = null; window.onMsg = null; show(); } }, '→ رجوع'), E('b', {}, chat.name)), list, typ,
+    E('div', { class: 'row' }, inp, E('button', { class: 'b', onclick: send }, 'إرسال')));
+  list.scrollTop = list.scrollHeight;
+}
+
+async function profileView(box) {
+  const n = E('input', { value: me.name }), b = E('textarea', { rows: 3, placeholder: 'نبذة' }, me.bio || '');
+  b.value = me.bio || '';
+  box.append(E('div', { class: 'card' }, E('b', {}, '@' + me.username), n, b,
+    E('button', { class: 'b', onclick: async () => { await api('/me', 'PUT', { name: n.value, bio: b.value }); me = await api('/me'); alert('تحفظ'); } }, 'حفظ'), ' ',
+    E('button', { class: 'g', onclick: () => logout() }, 'خروج')));
+}
+
+async function show() {
+  const box = $('#box'); if (!box) return;
+  box.replaceChildren();
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.t === tab));
+  try { await ({ feed: feedView, chats: chatsView, friends: friendsView, profile: profileView })[tab](box); } catch (e) { if (e.message !== 'auth') box.append(E('div', { class: 'err' }, e.message)); }
+}
+
+async function render() {
+  const app = $('#app'); app.replaceChildren();
+  if (!token) return app.append(authView());
+  try { me = await api('/me'); } catch { return; }
+  socket = io({ auth: { token } });
+  socket.on('dm', (m) => { if (window.onMsg && chat) window.onMsg('dm', m); else if (m.from_id !== me.id) { document.title = '● ZChat'; } });
+  socket.on('gmsg', (m) => { if (window.onMsg && chat) window.onMsg('gmsg', m); });
+  socket.on('typing', (d) => window.onTyping && window.onTyping(d.from));
+  socket.on('notify', () => { if (tab === 'friends') show(); });
+  socket.on('presence', () => { if (!chat && (tab === 'friends' || tab === 'chats')) show(); });
+  app.append(E('header', {}, E('span', {}, 'ZChat'), E('span', {}, me.name)),
+    E('nav', {}, [['feed', '🏠 الرئيسية'], ['chats', '💬 دردشة'], ['friends', '👥 أصدقاء'], ['profile', '👤 أنا']].map(([t, l]) =>
+      E('button', { 'data-t': t, onclick: () => { tab = t; chat = null; document.title = 'ZChat'; show(); } }, l))),
+    E('main', { id: 'box' }));
+  show();
+}
+render();
+</script></body></html>
