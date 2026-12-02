@@ -2,12 +2,13 @@ const express = require('express');
 const http = require('http');
 const crypto = require('crypto');
 const path = require('path');
-const Database = require('better-sqlite3');
 const { Server } = require('socket.io');
 
 const PORT = process.env.PORT || 3000;
-const db = new Database(process.env.DB_PATH || path.join(__dirname, 'data.db'));
-db.pragma('journal_mode = WAL');
+const DB_FILE = process.env.DB_PATH || path.join(__dirname, 'data.db');
+const { DatabaseSync } = require('node:sqlite'); // Node 22.5+
+const db = new DatabaseSync(DB_FILE);
+try { db.exec('PRAGMA journal_mode = WAL'); } catch (e) {}
 db.exec(`
 CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY, username TEXT UNIQUE, name TEXT, pass TEXT, salt TEXT, bio TEXT DEFAULT '', created INTEGER);
 CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY, user_id INTEGER);
@@ -220,4 +221,6 @@ io.on('connection', (socket) => {
   });
 });
 
-server.listen(PORT, () => console.log('ZChat running on port ' + PORT));
+app.get('/health', (req, res) => res.send('ok'));
+process.on('uncaughtException', (e) => console.error('uncaught', e));
+server.listen(PORT, '0.0.0.0', () => console.log('ZChat running on port ' + PORT));
