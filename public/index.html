@@ -145,11 +145,20 @@ body.room .top,body.room nav{display:none}
 .pf{padding:6px 14px 0}
 .cb .ib{color:var(--mu)}
 .sub{display:flex;align-items:center;gap:8px;padding:8px 10px;border-bottom:1px solid var(--ln)}
+/* stage 3 */
+.pg{display:grid;gap:3px;border-radius:12px;overflow:hidden;margin:2px 0 8px;grid-template-columns:1fr 1fr}
+.pg img{width:100%;height:100%;object-fit:cover;aspect-ratio:1;cursor:zoom-in;display:block;background:var(--sf2)}
+.pg.g1{grid-template-columns:1fr}.pg.g1 img{aspect-ratio:auto;max-height:420px}
+.pg.g3 img:first-child{grid-column:span 2;aspect-ratio:2}
+.pvid{display:block;width:100%;max-height:440px;border-radius:12px;background:#000;margin:2px 0 8px}
+.mi{display:flex;align-items:center;gap:12px;width:100%;border:0;background:none;padding:14px 4px;font-size:16px;color:var(--ink);cursor:pointer;border-bottom:1px solid var(--ln);text-align:start}
+.tagx{font-size:11px;padding:1px 8px;border-radius:8px;border:1px solid var(--br);color:var(--br);flex:none}
+select.fld{appearance:auto}
 </style></head><body>
 <div id="app"></div>
 <script src="/socket.io/socket.io.js"></script>
 <script>
-let token = localStorage.token, me = null, socket = null, tab = 'feed', chat = null, viewUser = null, threads = [], nUnread = 0;
+let token = localStorage.token, me = null, socket = null, tab = 'feed', chat = null, viewUser = null, viewPage = null, threads = [], nUnread = 0;
 const $ = (s) => document.querySelector(s);
 const E = (tag, props = {}, ...kids) => {
   const e = document.createElement(tag);
@@ -193,6 +202,11 @@ const P = {
   bell: '<path d="M6 17V11a6 6 0 1 1 12 0v6l1.5 2h-15zM10 21a2 2 0 0 0 4 0"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
   type: '<path d="M5 6V4h14v2M12 4v16M9 20h6"/>',
+  more: '<circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/>',
+  flag: '<path d="M5 21V4M5 4h11l-2 4 2 4H5"/>',
+  edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+  video: '<rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/>',
+  compass: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>',
   shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
 };
 const ico = (n, s = 22, fill) => { const e = E('span', { class: 'ic' }); e.innerHTML = `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="${fill ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${P[n]}</svg>`; return e; };
@@ -221,7 +235,7 @@ const api = async (path, method = 'GET', body) => {
   return j;
 };
 const toast = (t) => { const e = E('div', { style: 'position:fixed;bottom:80px;inset-inline:0;margin:auto;width:max-content;max-width:90%;background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;z-index:90;animation:in .2s ease both' }, t); document.body.append(e); setTimeout(() => e.remove(), 2600); };
-function logout(silent) { if (!silent) api('/logout', 'POST').catch(() => {}); localStorage.removeItem('token'); token = null; if (socket) socket.disconnect(); chat = null; viewUser = null; render(); }
+function logout(silent) { if (!silent) api('/logout', 'POST').catch(() => {}); localStorage.removeItem('token'); token = null; if (socket) socket.disconnect(); chat = null; viewUser = null; viewPage = null; render(); }
 /* images: compress on the phone, then upload */
 const compress = (file, max, qual = .82) => new Promise((res, rej) => {
   const img = new Image(), url = URL.createObjectURL(file);
@@ -239,7 +253,7 @@ const upload = async (file, max = 1280) => {
 };
 const pickImage = () => new Promise((res) => { const i = E('input', { type: 'file', accept: 'image/*' }); i.onchange = () => res(i.files[0] || null); i.click(); });
 const lightbox = (id) => { const l = E('div', { class: 'lb', onclick: () => l.remove() }, E('img', { src: '/img/' + id })); document.body.append(l); };
-const sheet = (title, ...kids) => { const o = E('div', { class: 'sheet', onclick: (e) => { if (e.target === o) o.remove(); } }, E('div', {}, E('h3', {}, title), kids)); document.body.append(o); return o; };
+const sheet = (title, ...kids) => { const o = E('div', { class: 'sheet', onclick: (e) => { if (e.target === o) o.remove(); } }, E('div', {}, E('h3', {}, title), kids)); const inner = o.firstChild; inner.append = (...a) => Element.prototype.append.apply(inner, a.flat(9)); document.body.append(o); return o; };
 function picker(anchor, current, onPick) {
   document.querySelectorAll('.pk').forEach((x) => x.remove());
   const r = anchor.getBoundingClientRect();
@@ -341,74 +355,201 @@ async function storiesBar() {
 }
 
 /* ---------- posts ---------- */
+/* ---------- helpers stage 3 ---------- */
+const pickVideo = () => new Promise((res) => { const i = E('input', { type: 'file', accept: 'video/*' }); i.onchange = () => res(i.files[0] || null); i.click(); });
+const transcode = (f) => new Promise((res, rej) => {
+  if (!window.MediaRecorder || !HTMLCanvasElement.prototype.captureStream) return rej(new Error('الفيديو كبير، والمتصفح ما كيقدرش يصغرو'));
+  const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.src = URL.createObjectURL(f);
+  v.onerror = () => rej(new Error('ما قدرناش نقراو الفيديو'));
+  v.onloadedmetadata = () => {
+    const k = Math.min(1, 480 / Math.min(v.videoWidth, v.videoHeight)), c = document.createElement('canvas');
+    c.width = Math.round(v.videoWidth * k / 2) * 2; c.height = Math.round(v.videoHeight * k / 2) * 2;
+    const cx = c.getContext('2d'), mt = ['video/webm;codecs=vp8', 'video/webm', 'video/mp4'].find((t) => MediaRecorder.isTypeSupported(t));
+    if (!mt) return rej(new Error('المتصفح ما كيقدرش يصغر الفيديو'));
+    const rec = new MediaRecorder(c.captureStream(24), { mimeType: mt, videoBitsPerSecond: 800000 }), ch = []; let raf;
+    rec.ondataavailable = (e) => e.data.size && ch.push(e.data);
+    rec.onstop = () => res(new Blob(ch, { type: mt.split(';')[0] }));
+    const draw = () => { cx.drawImage(v, 0, 0, c.width, c.height); raf = requestAnimationFrame(draw); };
+    v.onended = () => { cancelAnimationFrame(raf); rec.stop(); };
+    rec.start(); v.play().then(draw).catch(rej);
+  };
+});
+const uploadVideo = async (f) => {
+  const dur = await new Promise((r) => { const v = document.createElement('video'); v.preload = 'metadata'; v.onloadedmetadata = () => r(v.duration); v.onerror = () => r(0); v.src = URL.createObjectURL(f); });
+  if (dur > 31) throw new Error('الفيديو كيفوت 30 ثانية');
+  let b = f;
+  if (f.size > 5.5e6 || !/mp4|webm|quicktime/.test(f.type)) { toast('كنصغرو الفيديو، تسنى...'); b = await transcode(f); }
+  if (b.size > 6e6) throw new Error('الفيديو كبير بزاف (الحد 6 ميغا)');
+  const r = await fetch('/api/upload-video', { method: 'POST', headers: { 'Content-Type': b.type.split(';')[0], Authorization: 'Bearer ' + token }, body: b });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'فشل الرفع'); return j.id;
+};
+const report = async (type, id) => { const r = prompt('علاش كتبلغ؟ (اختياري)'); if (r === null) return; try { await api('/report', 'POST', { type, id, reason: r }); toast('تصيفط البلاغ للأدمين'); } catch (e) { toast(e.message); } };
+const lastSeen = (u) => u.online ? 'متصل' : u.last_seen ? 'آخر ظهور ' + ago(u.last_seen) : '';
+const grid = (imgs) => E('div', { class: 'pg g' + imgs.length }, imgs.map((id) => E('img', { src: '/img/' + id, loading: 'lazy', onclick: () => lightbox(id) })));
+const openPage = (id) => { viewPage = id; viewUser = null; chat = null; show(); };
+const openUser = (id) => { viewUser = id; viewPage = null; chat = null; show(); };
+function postMenu(p, reload) {
+  const mine = p.user_id === me.id, o = sheet('خيارات المنشور');
+  const b = (label, ic, fn) => E('button', { class: 'mi', onclick: async () => { o.remove(); await fn(); } }, ico(ic, 20), label);
+  const items = [];
+  if (mine) items.push(b('تعديل', 'edit', () => {
+    const t = E('textarea', { class: 'fld', rows: 4 }); t.value = p.text;
+    const s = sheet('تعديل المنشور', t, E('button', { class: 'btn', onclick: async () => { try { await api('/posts/' + p.id, 'PUT', { text: t.value }); s.remove(); reload(); } catch (e) { toast(e.message); } } }, 'حفظ'));
+  }));
+  if (mine || me.is_admin) items.push(b('حذف', 'trash', async () => { if (confirm('حذف المنشور؟')) { await api('/posts/' + p.id, 'DELETE'); reload(); } }));
+  if (!mine) items.push(b('تبليغ', 'flag', () => report('post', p.id)));
+  o.firstChild.append(items);
+}
 function postCard(p, i = 0, reload = show) {
   const cms = E('div', { class: 'cms', style: 'display:none' });
   const ci = E('input', { class: 'fld', placeholder: 'زيد تعليق' });
   const sendC = async () => { if (ci.value.trim()) { await api(`/posts/${p.id}/comments`, 'POST', { text: ci.value }); reload(); } };
   ci.addEventListener('keydown', (e) => { if (e.key === 'Enter') sendC(); });
-  cms.append(p.comments.map((c) => E('div', { class: 'cmi2' }, av(c, 28), E('div', { class: 'f' }, E('div', { class: 'row', style: 'gap:0' }, E('b', { class: 'sm' }, c.name), vb(c, 13), E('span', { class: 'mu sm', style: 'margin-inline-start:6px' }, ago(c.created))), E('div', {}, c.text)))), E('div', { class: 'cmi' }, ci, E('button', { class: 'ib', style: 'color:var(--br)', onclick: sendC }, ico('send', 20))));
+  cms.append(p.comments.map((c) => E('div', { class: 'cmi2' }, av(c, 28), E('div', { class: 'f' }, E('div', { class: 'row', style: 'gap:0' }, E('b', { class: 'sm' }, c.name), vb(c, 13), E('span', { class: 'mu sm', style: 'margin-inline-start:6px' }, ago(c.created))), E('div', {}, c.text)),
+    c.user_id === me.id || me.is_admin ? E('button', { class: 'ib', style: 'width:30px;height:30px;color:var(--mu)', 'aria-label': 'حذف', onclick: async () => { await api('/comments/' + c.id, 'DELETE'); reload(); } }, ico('x', 15)) : (E('button', { class: 'ib', style: 'width:30px;height:30px;color:var(--mu)', 'aria-label': 'تبليغ', onclick: () => report('comment', c.id) }, ico('flag', 15))))), E('div', { class: 'cmi' }, ci, E('button', { class: 'ib', style: 'color:var(--br)', onclick: sendC }, ico('send', 20))));
   const react = async (emo) => { await api(`/posts/${p.id}/react`, 'POST', { emoji: emo }); reload(); };
   const heart = E('button', { class: 'act' + (p.mine ? ' lk' : ''), onclick: () => react(p.mine || '❤️'), }, p.mine && p.mine !== '❤️' ? E('span', { style: 'font-size:18px;line-height:1' }, p.mine) : ico('heart', 20, !!p.mine), p.likes || '');
   longPress(heart, () => picker(heart, p.mine, react));
   const smile = E('button', { class: 'act', onclick: (e) => { e.stopPropagation(); picker(smile, p.mine, react); } }, ico('smile', 20));
+  const who = p.page || p.author, go = () => (p.page ? openPage(p.page.id) : openUser(p.author.id));
+  const imgs = p.images && p.images.length ? p.images : p.image ? [p.image] : [];
   return E('article', { class: 'post an', style: `animation-delay:${Math.min(i, 6) * 40}ms` },
-    E('div', { onclick: () => { viewUser = p.author.id; show(); }, style: 'cursor:pointer' }, av(p.author, 42)),
+    E('div', { onclick: go, style: 'cursor:pointer' }, av(who, 42)),
     E('div', { class: 'f' },
-      E('div', { class: 'row', style: 'gap:6px', onclick: () => { viewUser = p.author.id; show(); } }, nm(p.author), E('span', { class: 'mu sm', style: 'flex:none' }, ago(p.created))),
+      E('div', { class: 'row', style: 'gap:6px', onclick: go }, p.page ? E('span', { class: 'b6 ell' }, p.page.name) : nm(p.author), E('span', { class: 'mu sm', style: 'flex:none' }, ago(p.created), p.edited ? ' · معدل' : ''),
+        E('button', { class: 'ib', style: 'margin-inline-start:auto;width:32px;height:32px;color:var(--mu)', 'aria-label': 'خيارات', onclick: (e) => { e.stopPropagation(); postMenu(p, reload); } }, ico('more', 20))),
       p.text ? E('div', { class: 'txt' }, p.text) : '',
-      p.image ? E('img', { class: 'pimg', src: '/img/' + p.image, loading: 'lazy', onclick: () => lightbox(p.image) }) : '',
+      imgs.length ? grid(imgs) : '',
+      p.video ? E('video', { class: 'pvid', src: '/vid/' + p.video, controls: true, preload: 'metadata', playsInline: true }) : '',
       p.reactions.length ? E('div', { class: 'rxs', style: 'margin-bottom:4px' }, p.reactions.map((r) => E('span', { class: 'rx' + (r.emoji === p.mine ? ' me' : ''), style: 'cursor:default' }, r.emoji, ' ', r.count))) : '',
-      E('div', { class: 'acts' }, heart, smile, E('button', { class: 'act', onclick: () => { cms.style.display = cms.style.display === 'none' ? 'block' : 'none'; } }, ico('comment', 20), p.comments.length || ''),
-        p.user_id === me.id ? E('button', { class: 'act', style: 'margin-inline-start:auto', onclick: async () => { if (confirm('حذف المنشور؟')) { await api('/posts/' + p.id, 'DELETE'); reload(); } } }, ico('trash', 19)) : ''), cms));
+      E('div', { class: 'acts' }, heart, smile, E('button', { class: 'act', onclick: () => { cms.style.display = cms.style.display === 'none' ? 'block' : 'none'; } }, ico('comment', 20), p.comments.length || '')), cms));
 }
 async function feedView(box) {
-  let img = null;
+  let imgs = [], vid = null, pageId = 0;
   const t = E('textarea', { placeholder: 'شنو كاتفكر فيه؟', rows: 1 });
-  const prev = E('div', { style: 'display:none;position:relative;margin-top:6px' });
-  const pub = E('button', { class: 'btn s', onclick: async () => { if (!t.value.trim() && !img) return; pub.disabled = true; try { await api('/posts', 'POST', { text: t.value, image: img }); show(); } catch (e) { toast(e.message); pub.disabled = false; } } }, 'نشر');
-  const attach = E('button', { class: 'ib', style: 'color:var(--br)', 'aria-label': 'صورة', onclick: async () => {
+  const prev = E('div', { style: 'display:none;margin-top:6px' });
+  const drawPrev = () => {
+    prev.style.display = imgs.length || vid ? 'block' : 'none';
+    prev.replaceChildren(imgs.length ? E('div', { class: 'pg g' + imgs.length, style: 'position:relative' }, imgs.map((id) => E('img', { src: '/img/' + id }))) : '', vid ? E('video', { class: 'pvid', src: '/vid/' + vid, controls: true, playsInline: true }) : '',
+      E('button', { class: 'btn o s', onclick: () => { imgs = []; vid = null; drawPrev(); } }, ico('x', 14), ' مسح المرفقات'));
+  };
+  const pub = E('button', { class: 'btn s', onclick: async () => { if (!t.value.trim() && !imgs.length && !vid) return; pub.disabled = true; try { await api('/posts', 'POST', { text: t.value, images: imgs, video: vid, page_id: pageId || undefined }); show(); } catch (e) { toast(e.message); pub.disabled = false; } } }, 'نشر');
+  const attach = E('button', { class: 'ib', style: 'color:var(--br)', 'aria-label': 'صور', onclick: async () => {
+    if (vid) return toast('الفيديو ما كيتجمعش مع الصور'); if (imgs.length >= 4) return toast('4 صور بحد أقصى');
     const f = await pickImage(); if (!f) return;
-    try { img = await upload(f, 1280); prev.style.display = 'block'; prev.replaceChildren(E('img', { src: '/img/' + img, style: 'width:100%;max-height:220px;object-fit:cover;border-radius:12px' }), E('button', { class: 'ib', style: 'position:absolute;top:4px;inset-inline-end:4px;background:rgba(0,0,0,.55);color:#fff;width:32px;height:32px', onclick: () => { img = null; prev.style.display = 'none'; } }, ico('x', 16))); } catch (e) { toast(e.message); }
+    try { imgs.push(await upload(f, 1280)); drawPrev(); } catch (e) { toast(e.message); }
   } }, ico('image', 22));
+  const vbtn = E('button', { class: 'ib', style: 'color:var(--br)', 'aria-label': 'فيديو', onclick: async () => {
+    if (imgs.length) return toast('الفيديو ما كيتجمعش مع الصور');
+    const f = await pickVideo(); if (!f) return;
+    try { vid = await uploadVideo(f); drawPrev(); } catch (e) { toast(e.message); }
+  } }, ico('video', 22));
+  const mine = await api('/my/pages').catch(() => []);
+  const sel = mine.length ? E('select', { class: 'fld', style: 'margin:6px 0 0;padding:8px', onchange: () => { pageId = +sel.value; } }, E('option', { value: 0 }, 'نشر بإسمي'), mine.map((p) => E('option', { value: p.id }, 'نشر كصفحة: ' + p.name))) : '';
   const [posts, bar] = await Promise.all([api('/feed'), storiesBar()]);
-  box.append(bar, E('div', { class: 'cmp' }, av(me, 40), E('div', { class: 'f' }, t, prev), E('div', { class: 'row', style: 'flex-direction:column;gap:4px' }, pub, attach)));
+  box.append(bar, E('div', { class: 'cmp' }, av(me, 40), E('div', { class: 'f' }, t, sel, prev), E('div', { class: 'row', style: 'flex-direction:column;gap:2px' }, pub, E('div', { class: 'row', style: 'gap:0' }, attach, vbtn))));
   t.addEventListener('input', () => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; });
-  if (!posts.length) box.append(E('div', { class: 'empty' }, 'ما كاين حتى منشور بعد.', E('br'), 'كتب أول واحد ولا زيد أصدقاء.'));
+  if (!posts.length) box.append(E('div', { class: 'empty' }, 'ما كاين حتى منشور بعد.', E('br'), 'كتب أول واحد، زيد أصدقاء، ولا تبع صفحات من "اكتشف".'));
   posts.forEach((p, i) => box.append(postCard(p, i)));
+  if (posts.length >= 20) box.append(E('div', { style: 'text-align:center;padding:14px' }, E('button', { class: 'btn o s', onclick: async (e) => { const last = posts[posts.length - 1]; const more = await api('/feed?before=' + last.id); e.target.remove(); more.forEach((p, i) => box.append(postCard(p, i))); } }, 'زيد منشورات')));
+}
+
+/* ---------- explore / search / pages ---------- */
+const pageItem = (p) => E('div', { class: 'th', onclick: () => openPage(p.id) }, av(p, 46), E('div', { class: 'f' }, E('div', { class: 'b6 ell' }, p.name), E('div', { class: 'mu sm ell' }, p.followers + ' متابع' + (p.about ? ' · ' + p.about : ''))),
+  p.is_owner ? '' : E('button', { class: 'btn s' + (p.following ? ' o' : ''), onclick: async (e) => { e.stopPropagation(); const r = await api('/pages/' + p.id + '/follow', 'POST'); p.following = !p.following; e.target.className = 'btn s' + (p.following ? ' o' : ''); e.target.textContent = p.following ? 'كتتبع' : 'تبع'; } }, p.following ? 'كتتبع' : 'تبع'));
+const groupItem = (g) => E('div', { class: 'th', onclick: () => { if (g.joined) { chat = { type: 'group', id: g.id, name: g.name, username: 'g' + g.id, key: 'g' + g.id }; tab = 'chats'; show(); } } }, E('div', { class: 'av', style: `width:46px;height:46px;background:${colOf(g.name)}` }, ico('users', 22)), E('div', { class: 'f' }, E('div', { class: 'b6 ell' }, g.name), E('div', { class: 'mu sm ell' }, g.count + ' عضو' + (g.description ? ' · ' + g.description : ''))),
+  E('button', { class: 'btn s' + (g.joined ? ' o' : ''), onclick: async (e) => { e.stopPropagation(); if (g.joined) { chat = { type: 'group', id: g.id, name: g.name, username: 'g' + g.id, key: 'g' + g.id }; tab = 'chats'; return show(); } await api('/groups/' + g.id + '/join', 'POST'); g.joined = true; e.target.className = 'btn s o'; e.target.textContent = 'فتح'; } }, g.joined ? 'فتح' : 'دخول'));
+const personItem = (u) => E('div', { class: 'th', onclick: () => openUser(u.id) }, av(u, 46, u.online), E('div', { class: 'f' }, nm(u), E('div', { class: 'mu sm' }, '@' + u.username)));
+function newPageSheet() {
+  const n = E('input', { class: 'fld', placeholder: 'سمية الصفحة' }), a = E('textarea', { class: 'fld', rows: 2, placeholder: 'عن الصفحة' });
+  const o = sheet('صفحة جديدة', n, a, E('button', { class: 'btn', onclick: async () => { try { const r = await api('/pages', 'POST', { name: n.value, about: a.value }); o.remove(); openPage(r.id); } catch (e) { toast(e.message); } } }, 'إنشاء'));
+}
+function newGroupSheet(friends) {
+  const gn = E('input', { class: 'fld', placeholder: 'سمية المجموعة' }), gd = E('input', { class: 'fld', placeholder: 'وصف قصير (اختياري)' }), pubc = E('input', { type: 'checkbox' });
+  const picks = friends.map((u) => ({ u, cb: E('input', { type: 'checkbox' }) }));
+  const o = sheet('مجموعة جديدة', gn, gd, E('label', { class: 'row', style: 'padding:8px 0' }, pubc, 'مجموعة عامة (أي واحد يقدر يدخل)'), E('div', { class: 'mu sm' }, 'زيد أصدقاء:'), picks.map((p) => E('label', { class: 'row', style: 'padding:6px 0' }, p.cb, p.u.name)),
+    E('button', { class: 'btn', style: 'margin-top:8px', onclick: async () => { try { await api('/groups', 'POST', { name: gn.value, description: gd.value, public: pubc.checked, members: picks.filter((p) => p.cb.checked).map((p) => p.u.id) }); o.remove(); tab = 'chats'; show(); } catch (e) { toast(e.message); } } }, 'إنشاء'));
+}
+async function exploreView(box) {
+  const s = E('input', { class: 'fld', placeholder: 'قلب على ناس، منشورات، صفحات، مجموعات', style: 'margin:0' });
+  const res = E('div'), main = E('div'); res.append = (...a) => Element.prototype.append.apply(res, a.flat(9)); main.append = (...a) => Element.prototype.append.apply(main, a.flat(9));
+  box.append(E('div', { style: 'padding:14px' }, s), res, main);
+  let tm; s.addEventListener('input', () => {
+    clearTimeout(tm); const v = s.value.trim(); res.replaceChildren(); main.style.display = v.length >= 2 ? 'none' : '';
+    if (v.length < 2) return;
+    tm = setTimeout(async () => {
+      const r = await api('/search?q=' + encodeURIComponent(v)); res.replaceChildren();
+      if (r.people.length) res.append(E('div', { class: 'sec' }, 'ناس'), r.people.map(personItem));
+      if (r.pages.length) res.append(E('div', { class: 'sec' }, 'صفحات'), r.pages.map(pageItem));
+      if (r.groups.length) res.append(E('div', { class: 'sec' }, 'مجموعات عامة'), r.groups.map(groupItem));
+      if (r.posts.length) res.append(E('div', { class: 'sec' }, 'منشورات'), r.posts.map((p, i) => postCard(p, i, () => s.dispatchEvent(new Event('input')))));
+      if (!res.children.length) res.append(E('div', { class: 'empty' }, 'ما لقينا والو.'));
+    }, 250);
+  });
+  const [d, mine, f] = await Promise.all([api('/explore'), api('/my/pages'), api('/friends')]);
+  main.append(E('div', { class: 'row', style: 'padding:0 14px 6px;gap:8px' }, E('button', { class: 'btn o s', onclick: newPageSheet }, ico('plus', 16), ' صفحة'), E('button', { class: 'btn o s', onclick: () => newGroupSheet(f.friends) }, ico('plus', 16), ' مجموعة')));
+  if (mine.length) main.append(E('div', { class: 'sec' }, 'صفحاتي'), mine.map(pageItem));
+  main.append(E('div', { class: 'sec' }, 'صفحات'));
+  const others = d.pages.filter((p) => !p.is_owner);
+  main.append(others.length ? others.map(pageItem) : E('div', { class: 'empty', style: 'padding:20px' }, 'ما كاينة حتى صفحة بعد.'));
+  main.append(E('div', { class: 'sec' }, 'مجموعات عامة'), d.groups.length ? d.groups.map(groupItem) : E('div', { class: 'empty', style: 'padding:20px' }, 'ما كاينة حتى مجموعة عامة بعد.'));
+}
+async function pageView(box) {
+  const d = await api('/pages/' + viewPage);
+  const back = () => { viewPage = null; show(); };
+  const edit = () => {
+    const n = E('input', { class: 'fld', value: d.name }), a = E('textarea', { class: 'fld', rows: 2 }); a.value = d.about;
+    const o = sheet('تعديل الصفحة', n, a, E('button', { class: 'btn o', onclick: async () => { const f = await pickImage(); if (!f) return; try { await api('/pages/' + d.id, 'PUT', { name: n.value, about: a.value, avatar: await upload(f, 384) }); o.remove(); show(); } catch (e) { toast(e.message); } } }, ico('image', 16), ' تبديل الصورة'),
+      E('button', { class: 'btn', style: 'margin-top:8px', onclick: async () => { try { await api('/pages/' + d.id, 'PUT', { name: n.value, about: a.value }); o.remove(); show(); } catch (e) { toast(e.message); } } }, 'حفظ'),
+      E('button', { class: 'btn o', style: 'margin-top:8px;color:#D83A3A', onclick: async () => { if (confirm('حذف الصفحة نهائيا؟')) { await api('/pages/' + d.id, 'DELETE'); o.remove(); back(); } } }, 'حذف الصفحة'));
+  };
+  const compose = () => {
+    const t = E('textarea', { class: 'fld', rows: 3, placeholder: 'شنو بغيتي تنشر كصفحة؟' }); let img = null; const pv = E('div');
+    const o = sheet('منشور جديد', t, pv, E('button', { class: 'btn o s', onclick: async () => { const f = await pickImage(); if (!f) return; try { img = await upload(f, 1280); pv.replaceChildren(E('img', { src: '/img/' + img, style: 'width:100%;border-radius:12px;max-height:200px;object-fit:cover' })); } catch (e) { toast(e.message); } } }, ico('image', 16), ' صورة'),
+      E('button', { class: 'btn', style: 'margin:8px 0 0 8px', onclick: async () => { try { await api('/posts', 'POST', { text: t.value, images: img ? [img] : [], page_id: d.id }); o.remove(); show(); } catch (e) { toast(e.message); } } }, 'نشر'));
+  };
+  box.append(E('div', { class: 'sub' }, E('button', { class: 'ib', onclick: back }, ico('back', 24)), E('b', {}, 'صفحة')),
+    E('div', { class: 'ph an' }, av(d, 90), E('div', { class: 'b6', style: 'font-size:20px' }, d.name), d.about ? E('div', { style: 'margin-top:6px' }, d.about) : '', E('div', { class: 'stats' }, E('div', {}, E('b', {}, d.followers), E('span', { class: 'mu sm' }, 'متابع')), E('div', {}, E('b', {}, d.posts.length), E('span', { class: 'mu sm' }, 'منشور'))),
+      E('div', { class: 'row', style: 'justify-content:center;margin-top:14px' }, d.is_owner ? [E('button', { class: 'btn', onclick: compose }, 'نشر كصفحة'), E('button', { class: 'btn o', onclick: edit }, ico('edit', 16), ' تعديل')] :
+        [E('button', { class: 'btn' + (d.following ? ' o' : ''), onclick: async () => { await api('/pages/' + d.id + '/follow', 'POST'); show(); } }, d.following ? 'كتتبع' : 'تبع'), E('button', { class: 'btn o', onclick: () => report('page', d.id) }, ico('flag', 16))])),
+    E('div', { class: 'sec' }, 'المنشورات'));
+  if (!d.posts.length) box.append(E('div', { class: 'empty' }, 'ما كاين حتى منشور.'));
+  d.posts.forEach((p, i) => box.append(postCard(p, i)));
 }
 
 /* ---------- chat list / room ---------- */
 async function loadThreads() {
-  const [f, g] = await Promise.all([api('/friends'), api('/groups')]);
-  const items = [
-    ...f.friends.map((u) => ({ type: 'dm', id: u.id, key: 'd' + u.id, name: u.name, username: u.username, avatar: u.avatar, verified: u.verified, online: u.online })),
-    ...g.map((x) => ({ type: 'group', id: x.id, key: 'g' + x.id, name: x.name, username: 'g' + x.id })),
-  ];
-  await Promise.all(items.map(async (it) => {
-    const msgs = await api(it.type === 'dm' ? '/dm/' + it.id : '/group/' + it.id);
-    const last = msgs[msgs.length - 1]; const seen = +localStorage[seenKey(it.key)] || 0;
-    it.last = last; it.unread = msgs.filter((m) => m.from_id !== me.id && m.id > seen).length;
-  }));
-  items.sort((a, b) => (b.last ? b.last.created : 0) - (a.last ? a.last.created : 0));
+  const items = await api('/threads');
   threads = items;
   const total = items.reduce((s, i) => s + i.unread, 0);
   const b = $('#cbdg'); if (b) { b.textContent = total; b.style.display = total ? 'flex' : 'none'; }
-  return { items, friends: f.friends };
+  return { items };
 }
-const preview = (m) => (m.image ? '📷 ' : '') + (m.text || (m.image ? 'صورة' : ''));
 async function chatsView(box) {
-  const { items, friends } = await loadThreads();
-  const gn = E('input', { class: 'fld', placeholder: 'سمية المجموعة' });
-  const picks = friends.map((u) => ({ u, cb: E('input', { type: 'checkbox' }) }));
-  const form = E('div', { class: 'set', style: 'display:none;border-bottom:1px solid var(--ln)' }, gn, picks.map((p) => E('label', { class: 'row', style: 'padding:6px 0' }, p.cb, p.u.name)),
-    E('button', { class: 'btn s', onclick: async () => { if (!gn.value.trim()) return; await api('/groups', 'POST', { name: gn.value, members: picks.filter((p) => p.cb.checked).map((p) => p.u.id) }); show(); } }, 'إنشاء المجموعة'));
+  const [{ items }, f] = await Promise.all([loadThreads(), api('/friends')]);
   box.append(E('div', { class: 'row', style: 'padding:14px 14px 4px' }, E('h2', { class: 'f', style: 'margin:0;font-size:22px' }, 'الدردشات'),
-    E('button', { class: 'btn o s', onclick: () => { form.style.display = form.style.display === 'none' ? 'block' : 'none'; } }, ico('plus', 16), ' مجموعة')), form);
-  if (!items.length) box.append(E('div', { class: 'empty' }, 'زيد صحاب باش تبدا الدردشة.'));
+    E('button', { class: 'btn o s', onclick: () => newGroupSheet(f.friends) }, ico('plus', 16), ' مجموعة')));
+  const on = f.friends.filter((u) => u.online);
+  if (on.length) box.append(E('div', { class: 'fb' }, on.map((u) => E('button', { class: 'fi', onclick: () => { chat = { type: 'dm', ...u, key: 'd' + u.id }; show(); } }, E('div', { class: 'ring' }, av(u, 52, true)), E('div', { class: 'ell' }, u.name)))));
+  if (!items.length) box.append(E('div', { class: 'empty' }, 'زيد صحاب ولا دخل لشي مجموعة باش تبدا الدردشة.'));
   items.forEach((it, i) => box.append(E('div', { class: 'th an' + (it.unread ? ' un' : ''), style: `animation-delay:${Math.min(i, 8) * 30}ms`, onclick: () => { chat = it; show(); } },
     it.type === 'group' ? E('div', { class: 'av', style: `width:50px;height:50px;background:${colOf(it.name)}` }, ico('users', 24)) : av(it, 50, it.online),
-    E('div', { class: 'f' }, E('div', { class: 'row' }, E('span', { class: 'nm f', style: 'min-width:0;display:flex' }, nm(it, 'b6')), E('span', { class: 'sm', style: 'color:' + (it.unread ? 'var(--br)' : 'var(--mu)') }, it.last ? stamp(it.last.created) : '')),
-      E('div', { class: 'row' }, E('span', { class: 'lm mu sm f ell' }, it.last ? (it.last.from_id === me.id ? 'نتا: ' : '') + preview(it.last) : 'ابدا المحادثة'), it.unread ? E('span', { class: 'bd' }, it.unread) : '')))));
+    E('div', { class: 'f' }, E('div', { class: 'row' }, E('span', { class: 'nm f', style: 'min-width:0;display:flex' }, nm(it, 'b6')), it.type === 'dm' && !it.friend ? E('span', { class: 'tagx' }, 'طلب رسالة') : '', E('span', { class: 'sm', style: 'color:' + (it.unread ? 'var(--br)' : 'var(--mu)') }, it.last ? stamp(it.last.created) : '')),
+      E('div', { class: 'row' }, E('span', { class: 'lm mu sm f ell' }, it.last ? (it.last.from_id === me.id ? 'نتا: ' : '') + (it.last.text || (it.last.image ? 'صورة' : '')) : 'ابدا المحادثة'), it.unread ? E('span', { class: 'bd' }, it.unread) : '')))));
+}
+async function groupInfo(g) {
+  const [d, f] = await Promise.all([api('/groups/' + g.id), api('/friends')]);
+  const o = sheet(d.name);
+  const owner = d.owner === me.id, inIds = new Set(d.members.map((m) => m.id)), cand = f.friends.filter((u) => !inIds.has(u.id));
+  o.firstChild.append(d.description ? E('div', { class: 'mu', style: 'margin-bottom:8px' }, d.description) : '', E('div', { class: 'mu sm' }, d.count + ' عضو · ' + (d.public ? 'مجموعة عامة' : 'مجموعة خاصة')),
+    d.members.map((m) => E('div', { class: 'row', style: 'padding:8px 0', onclick: () => { o.remove(); openUser(m.id); } }, av(m, 36, m.online), E('div', { class: 'f' }, nm(m)), m.id === d.owner ? E('span', { class: 'sm mu' }, 'المسؤول') : '')),
+    cand.length ? (() => { const picks = cand.map((u) => ({ u, cb: E('input', { type: 'checkbox' }) })); return E('div', {}, E('div', { class: 'sec', style: 'padding:10px 0 4px' }, 'زيد أصدقاء'), picks.map((p) => E('label', { class: 'row', style: 'padding:5px 0' }, p.cb, p.u.name)),
+      E('button', { class: 'btn s', onclick: async () => { const ids = picks.filter((p) => p.cb.checked).map((p) => p.u.id); if (!ids.length) return; await api('/groups/' + g.id + '/members', 'POST', { ids }); o.remove(); toast('تزادو'); } }, 'إضافة')); })() : '',
+    owner ? E('button', { class: 'btn o', style: 'margin-top:12px;width:100%', onclick: () => {
+      const n = E('input', { class: 'fld', value: d.name }), ds = E('input', { class: 'fld', value: d.description }), pc = E('input', { type: 'checkbox', checked: d.public });
+      o.remove(); const s2 = sheet('تعديل المجموعة', n, ds, E('label', { class: 'row', style: 'padding:8px 0' }, pc, 'مجموعة عامة'), E('button', { class: 'btn', onclick: async () => { try { await api('/groups/' + g.id, 'PUT', { name: n.value, description: ds.value, public: pc.checked }); g.name = n.value; s2.remove(); show(); } catch (e) { toast(e.message); } } }, 'حفظ'));
+    } }, ico('edit', 16), ' تعديل المجموعة') : '',
+    E('button', { class: 'btn o', style: 'margin-top:8px;width:100%;color:#D83A3A', onclick: async () => { if (confirm('تخرج من المجموعة؟')) { await api('/groups/' + g.id + '/leave', 'POST'); o.remove(); chat = null; tab = 'chats'; show(); } } }, ico('out', 16), ' خروج'));
 }
 async function chatRoom(box) {
   const dm = chat.type === 'dm', list = E('div', { class: 'ms' }), typ = E('div', { class: 'typ' });
@@ -437,10 +578,10 @@ async function chatRoom(box) {
   };
   const refresh = (id) => { const m = msgs.get(id), old = els.get(id); if (m && old) { const el = bubble(m); old.replaceWith(el); els.set(id, el); } };
   (await api(dm ? '/dm/' + chat.id : '/group/' + chat.id)).forEach(add);
-  if (dm) socket.emit('read', { from: chat.id });
+  if (dm) socket.emit('read', { from: chat.id }); else api('/group/' + chat.id + '/read', 'POST').then(loadThreads).catch(() => {});
   window.onMsg = (type, m) => {
     if (type === 'dm' && dm && (m.from_id === chat.id || m.to_id === chat.id)) { add(m); if (m.from_id === chat.id) socket.emit('read', { from: chat.id }); }
-    if (type === 'gmsg' && !dm && m.group_id === chat.id) add(m);
+    if (type === 'gmsg' && !dm && m.group_id === chat.id) { add(m); api('/group/' + chat.id + '/read', 'POST').catch(() => {}); }
   };
   window.onReact = (d) => { if (d.kind !== kind) return; const m = msgs.get(d.id); if (!m) return; m.reactions = (m.reactions || []).filter((r) => r.user_id !== d.user_id); if (d.emoji) m.reactions.push({ user_id: d.user_id, emoji: d.emoji }); refresh(d.id); };
   window.onRead = (by) => { if (dm && by === chat.id) msgs.forEach((m, id) => { if (m.from_id === me.id && !m.read) { m.read = 1; refresh(id); } }); };
@@ -453,9 +594,9 @@ async function chatRoom(box) {
   const photo = E('button', { class: 'ib', 'aria-label': 'صورة', onclick: async () => { const f = await pickImage(); if (!f) return; try { const id = await upload(f, 1280); emit(id); inp.value = ''; } catch (e) { toast(e.message); } } }, ico('image', 24));
   box.append(E('div', { class: 'rm' },
     E('div', { class: 'rh' }, E('button', { class: 'ib', onclick: () => { chat = null; window.onMsg = null; tab = 'chats'; show(); } }, ico('back', 24)),
-      E('div', { class: 'row f', style: dm ? 'cursor:pointer;min-width:0' : 'min-width:0', onclick: () => { if (dm) { const id = chat.id; chat = null; viewUser = id; show(); } } },
+      E('div', { class: 'row f', style: 'cursor:pointer;min-width:0', onclick: () => { if (dm) { const id = chat.id; chat = null; viewUser = id; show(); } else groupInfo(chat); } },
         dm ? av(chat, 40, chat.online) : E('div', { class: 'av', style: `width:40px;height:40px;background:${colOf(chat.name)}` }, ico('users', 20)),
-        E('div', { class: 'f' }, E('div', { style: 'display:flex' }, nm(chat, 'b6')), E('div', { class: 'sm mu' }, !dm ? 'مجموعة' : chat.online ? 'متصل' : '@' + chat.username)))),
+        E('div', { class: 'f' }, E('div', { style: 'display:flex' }, nm(chat, 'b6')), E('div', { class: 'sm mu' }, !dm ? 'مجموعة · اضغط للمعلومات' : lastSeen(chat) || '@' + chat.username)))),
     list, typ, E('div', { class: 'cb' }, photo, inp, E('button', { class: 'snd', onclick: send, 'aria-label': 'إرسال' }, ico('send', 20)))));
   list.scrollTop = list.scrollHeight;
 }
@@ -487,12 +628,13 @@ async function userView(box) {
   const isMe = d.id === me.id, st = d.friendship;
   const act = (label, fn, o) => E('button', { class: 'btn' + (o ? ' o' : ''), onclick: async () => { await fn(); show(); } }, label);
   box.append(E('div', { class: 'sub' }, E('button', { class: 'ib', onclick: () => { viewUser = null; show(); } }, ico('back', 24)), E('b', {}, '@' + d.username)),
-    E('div', { class: 'ph an' }, av(d, 90, d.online), E('div', { class: 'b6', style: 'font-size:20px;display:flex;justify-content:center;align-items:center' }, d.name, vb(d, 20)), E('div', { class: 'mu' }, '@' + d.username), d.bio ? E('div', { style: 'margin-top:6px' }, d.bio) : '',
+    E('div', { class: 'ph an' }, av(d, 90, d.online), E('div', { class: 'b6', style: 'font-size:20px;display:flex;justify-content:center;align-items:center' }, d.name, vb(d, 20)), E('div', { class: 'mu' }, '@' + d.username), E('div', { class: 'mu sm' }, lastSeen(d)), d.bio ? E('div', { style: 'margin-top:6px' }, d.bio) : '',
       E('div', { class: 'stats' }, E('div', {}, E('b', {}, d.posts.length), E('span', { class: 'mu sm' }, 'منشور')), E('div', {}, E('b', {}, d.friends), E('span', { class: 'mu sm' }, 'صديق'))),
       isMe ? '' : E('div', { class: 'row', style: 'justify-content:center;margin-top:14px' },
-        st === 'friends' ? [act('راسل', async () => { chat = { type: 'dm', id: d.id, name: d.name, username: d.username, avatar: d.avatar, verified: d.verified, online: d.online }; viewUser = null; }), act('حذف الصداقة', () => confirm('متأكد؟') ? api('/friends/remove', 'POST', { id: d.id }) : null, true)] :
+        (st === 'friends' ? [act('حذف الصداقة', () => confirm('متأكد؟') ? api('/friends/remove', 'POST', { id: d.id }) : null, true)] :
         st === 'received' ? [act('قبول الطلب', () => api('/friends/accept', 'POST', { id: d.id })), act('رفض', () => api('/friends/remove', 'POST', { id: d.id }), true)] :
-        st === 'sent' ? act('إلغاء الطلب', () => api('/friends/remove', 'POST', { id: d.id }), true) : act('زيد صديق', () => api('/friends/request', 'POST', { id: d.id }))),
+        st === 'sent' ? act('إلغاء الطلب', () => api('/friends/remove', 'POST', { id: d.id }), true) : act('زيد صديق', () => api('/friends/request', 'POST', { id: d.id }))), !d.blocked ? act('راسل', async () => { chat = { type: 'dm', id: d.id, name: d.name, username: d.username, avatar: d.avatar, verified: d.verified, online: d.online, last_seen: d.last_seen, key: 'd' + d.id }; viewUser = null; }, st !== 'friends') : ''),
+      isMe ? '' : E('div', { class: 'row', style: 'justify-content:center;margin-top:10px' }, E('button', { class: 'btn o s', onclick: async () => { if (d.blocked || confirm('حظر هاد الشخص؟ غادي تتمسح الصداقة.')) { await api('/block', 'POST', { id: d.id, blocked: !d.blocked }); show(); } } }, d.blocked ? 'إلغاء الحظر' : 'حظر'), E('button', { class: 'btn o s', onclick: () => report('user', d.id) }, ico('flag', 14), ' تبليغ')),
       me.is_admin && !isMe ? E('div', { style: 'margin-top:14px' }, E('button', { class: 'btn o s', onclick: async () => { await api('/admin/verify', 'POST', { id: d.id, verified: !d.verified }); toast(d.verified ? 'تسحبات التوثيق' : 'تم التوثيق'); show(); } }, ico('shield', 16), d.verified ? ' سحب التوثيق' : ' توثيق الحساب')) : ''),
     E('div', { class: 'sec' }, 'المنشورات'));
   if (!d.posts.length) box.append(E('div', { class: 'empty' }, 'ما نشر والو بعد.'));
@@ -502,15 +644,25 @@ async function userView(box) {
 /* ---------- notifications ---------- */
 async function notifsView(box) {
   const d = await api('/notifications');
-  const T = { friend_request: ['بعت ليك طلب صداقة', 'users', 'friends'], friend_accept: ['قبل طلب الصداقة ديالك', 'check', 'friends'], react: ['تفاعل مع المنشور ديالك', 'heart', 'feed'], comment: ['علق على المنشور ديالك', 'comment', 'feed'], verified: ['وثق الحساب ديالك', 'shield', 'profile'] };
+  const T = { friend_request: ['بعت ليك طلب صداقة', 'users', 'friends'], friend_accept: ['قبل طلب الصداقة ديالك', 'check', 'friends'], react: ['تفاعل مع المنشور ديالك', 'heart', 'feed'], comment: ['علق على المنشور ديالك', 'comment', 'feed'], verified: ['وثق الحساب ديالك', 'shield', 'profile'], group_add: ['ضافك لمجموعة', 'users', 'chats'], group_join: ['دخل لمجموعتك', 'users', 'chats'], page_follow: ['تبع الصفحة ديالك', 'users', 'explore'], report: ['بلغ على محتوى', 'flag', 'profile'] };
   box.append(E('div', { class: 'sub' }, E('button', { class: 'ib', onclick: () => { tab = 'feed'; show(); } }, ico('back', 24)), E('b', {}, 'الإشعارات')));
   if (!d.items.length) box.append(E('div', { class: 'empty' }, 'ما كاين حتى إشعار.'));
-  d.items.forEach((n) => { const t = T[n.type] || ['إشعار', 'bell', 'feed']; box.append(E('div', { class: 'nt an' + (n.read ? '' : ' un'), onclick: () => { tab = t[2]; show(); } },
+  d.items.forEach((n) => { const t = T[n.type] || ['إشعار', 'bell', 'feed']; box.append(E('div', { class: 'nt an' + (n.read ? '' : ' un'), onclick: () => { tab = t[2]; viewUser = viewPage = null; show(); } },
     E('div', { class: 'ni', style: 'color:var(--br)' }, ico(t[1], 18, n.type === 'react')), av(n.from, 36), E('div', { class: 'f' }, E('div', { style: 'display:flex;gap:4px;flex-wrap:wrap' }, nm(n.from), E('span', {}, t[0])), E('div', { class: 'mu sm' }, ago(n.created))))); });
   if (d.unread) { await api('/notifications/read', 'POST'); setBell(0); }
 }
 const setBell = (n) => { nUnread = n; const b = $('#nbdg'); if (b) { b.textContent = n; b.style.display = n ? 'flex' : 'none'; } };
 const refreshBell = () => api('/notifications').then((d) => setBell(d.unread)).catch(() => {});
+
+/* ---------- admin reports ---------- */
+async function reportsPanel() {
+  const rs = await api('/admin/reports'), L = { post: 'منشور', comment: 'تعليق', user: 'حساب', page: 'صفحة' };
+  const act = async (id, action) => { await api('/admin/reports/' + id, 'POST', { action }); show(); };
+  return E('div', { style: 'border-top:1px solid var(--ln)' }, E('div', { class: 'sec' }, 'البلاغات (' + rs.length + ')'), rs.length ? rs.map((r) => E('div', { class: 'set', style: 'padding:10px 14px;border-bottom:1px solid var(--ln)' },
+    E('div', { class: 'sm' }, E('b', {}, L[r.type] || r.type), ' · بلغ عليه ', E('b', {}, r.reporter.name)), r.reason ? E('div', { class: 'mu sm' }, 'السبب: ' + r.reason) : '',
+    r.target ? E('div', { style: 'margin:6px 0;padding:8px;background:var(--sf2);border-radius:10px' }, r.target.author ? E('div', { class: 'sm b6' }, r.target.author.name) : '', r.target.text ? E('div', {}, r.target.text) : '') : E('div', { class: 'mu sm' }, 'المحتوى تمسح'),
+    E('div', { class: 'row', style: 'gap:8px' }, E('button', { class: 'btn o s', onclick: () => act(r.id, 'dismiss') }, 'تجاهل'), r.type !== 'user' && r.target ? E('button', { class: 'btn s', onclick: () => act(r.id, 'delete') }, 'حذف المحتوى') : ''))) : E('div', { class: 'empty', style: 'padding:20px' }, 'ما كاين حتى بلاغ.'));
+}
 
 /* ---------- profile / settings ---------- */
 async function profileView(box) {
@@ -533,10 +685,12 @@ async function profileView(box) {
     E('div', { class: 'set', style: 'border-top:1px solid var(--ln)' }, E('div', { class: 'b6' }, 'الإعدادات'),
       E('div', { class: 'ro' }, E('span', {}, 'الوضع الليلي'), tg('dark', dark, (v) => setTheme(v ? 'dark' : 'light'))),
       E('div', { class: 'ro' }, E('span', {}, 'صوت الرسائل'), tg('sound', soundOn(), (v) => { localStorage.sound = v ? 'on' : 'off'; })),
+      ('Notification' in window) ? E('div', { class: 'ro' }, E('span', {}, 'إشعارات المتصفح'), tg('push', Notification.permission === 'granted', async (v) => { if (v) await Notification.requestPermission(); })) : '',
       E('div', { class: 'ro' }, E('span', {}, 'حجم الخط'), seg([['s', 'صغير'], ['m', 'عادي'], ['l', 'كبير']], localStorage.fs || 'm', setFs)),
       E('div', { class: 'ro', style: 'display:block' }, E('div', {}, 'لون التطبيق'), E('div', { class: 'sw2' }, Object.keys(ACC).map((k) => E('button', { class: (localStorage.acc || '#E8451E') === k ? 'on' : '', style: 'background:' + ACC[k][0], 'aria-label': k, onclick: () => { setAcc(k); show(); } })))),
       E('div', { class: 'ro', style: 'display:block' }, E('div', { style: 'margin-bottom:4px' }, 'تغيير كلمة المرور'), o1, n1, E('button', { class: 'btn o s', onclick: async () => { try { await api('/password', 'POST', { old: o1.value, new: n1.value }); o1.value = n1.value = ''; toast('تبدلات كلمة المرور'); } catch (e) { toast(e.message); } } }, 'تغيير')),
       E('div', { class: 'ro', style: 'border:0' }, E('span', {}, ''), E('button', { class: 'btn o', onclick: () => logout() }, ico('out', 18), ' خروج'))),
+    me.is_admin ? await reportsPanel() : '',
     E('div', { class: 'sec' }, 'منشوراتي'));
   if (!d.posts.length) box.append(E('div', { class: 'empty' }, 'ما نشرتي والو بعد.'));
   d.posts.forEach((p, i) => box.append(postCard(p, i)));
@@ -550,9 +704,9 @@ async function show() {
   document.querySelectorAll('.pk').forEach((x) => x.remove());
   if (!chat) for (let i = 0; i < 4; i++) box.append(E('div', { class: 'sk' }, E('i', { class: 'a' }), E('div', { class: 'f' }, E('i', { class: 'l', style: 'width:40%' }), E('i', { class: 'l', style: 'width:85%' }))));
   document.body.classList.toggle('room', !!chat);
-  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.t === tab && !chat && !viewUser));
+  document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.t === tab && !chat && !viewUser && !viewPage));
   const skel = [...box.children];
-  try { await (chat ? chatRoom : viewUser ? userView : { feed: feedView, chats: chatsView, friends: friendsView, profile: profileView, notifs: notifsView }[tab])(box); }
+  try { await (chat ? chatRoom : viewPage ? pageView : viewUser ? userView : { feed: feedView, explore: exploreView, chats: chatsView, friends: friendsView, profile: profileView, notifs: notifsView }[tab])(box); }
   catch (e) { if (e.message !== 'auth') box.append(E('div', { class: 'empty' }, e.message)); }
   skel.forEach((e) => e.remove());
   const th = $('#thm'); if (th) th.replaceChildren(ico(document.documentElement.dataset.theme === 'dark' ? 'sun' : 'moon', 22));
@@ -563,21 +717,23 @@ async function render() {
   try { me = await api('/me'); } catch { return; }
   if (socket) socket.disconnect();
   socket = io({ auth: { token } });
-  const incoming = (fromMe, inRoom) => { if (!fromMe && !inRoom) { beep(); if (tab === 'chats' && !chat && !viewUser) show(); else loadThreads().catch(() => {}); } };
+  const sysNote = (t) => { try { if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification('ZChat', { body: t }); } catch (e) {} };
+  const incoming = (fromMe, inRoom) => { if (!fromMe && (!inRoom || document.hidden)) { sysNote('رسالة جديدة'); }
+    if (!fromMe && !inRoom) { beep(); if (tab === 'chats' && !chat && !viewUser) show(); else loadThreads().catch(() => {}); } };
   socket.on('dm', (m) => { const inRoom = chat && chat.type === 'dm' && m.from_id === chat.id; if (window.onMsg) window.onMsg('dm', m); incoming(m.from_id === me.id, inRoom); });
   socket.on('gmsg', (m) => { const inRoom = chat && chat.type === 'group' && chat.id === m.group_id; if (window.onMsg) window.onMsg('gmsg', m); incoming(m.from_id === me.id, inRoom); });
   socket.on('typing', (d) => window.onTyping && window.onTyping(d.from));
   socket.on('react', (d) => window.onReact && window.onReact(d));
   socket.on('read', (d) => window.onRead && window.onRead(d.by));
-  socket.on('notify', (d) => { refreshBell(); if (d.type !== 'story') beep(); if (!chat && !viewUser && (tab === 'friends' || (tab === 'feed' && d.type === 'story') || tab === 'notifs')) show(); });
+  socket.on('notify', (d) => { refreshBell(); sysNote('إشعار جديد في ZChat'); if (d.type !== 'story') beep(); if (!chat && !viewUser && (tab === 'friends' || (tab === 'feed' && d.type === 'story') || tab === 'notifs')) show(); });
   socket.on('presence', () => { if (!chat && !viewUser && ['friends', 'chats'].includes(tab)) show(); });
-  const nb = (t, l, icn) => E('button', { 'data-t': t, onclick: () => { tab = t; chat = null; viewUser = null; show(); } }, ico(icn, 24), l, t === 'chats' ? E('span', { class: 'bdg', id: 'cbdg', style: 'display:none' }) : '');
+  const nb = (t, l, icn) => E('button', { 'data-t': t, onclick: () => { tab = t; chat = null; viewUser = null; viewPage = null; show(); } }, ico(icn, 24), l, t === 'chats' ? E('span', { class: 'bdg', id: 'cbdg', style: 'display:none' }) : '');
   app.append(
     E('header', { class: 'top' }, E('div', { class: 'brand' }, logo(30), 'ZChat'), E('div', { class: 'sp' }),
-      E('button', { class: 'ib bell', 'aria-label': 'إشعارات', onclick: () => { tab = 'notifs'; chat = null; viewUser = null; show(); } }, ico('bell', 22), E('span', { class: 'bdg', id: 'nbdg', style: 'display:none' })),
+      E('button', { class: 'ib bell', 'aria-label': 'إشعارات', onclick: () => { tab = 'notifs'; chat = null; viewUser = null; viewPage = null; show(); } }, ico('bell', 22), E('span', { class: 'bdg', id: 'nbdg', style: 'display:none' })),
       E('button', { class: 'ib', id: 'thm', 'aria-label': 'theme', onclick: () => { setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'); show(); } })),
     E('main', { id: 'box' }),
-    E('nav', {}, E('div', { class: 'in' }, nb('feed', 'الرئيسية', 'home'), nb('chats', 'الدردشة', 'chat'), nb('friends', 'الأصدقاء', 'users'), nb('profile', 'أنا', 'user'))));
+    E('nav', {}, E('div', { class: 'in' }, nb('feed', 'الرئيسية', 'home'), nb('explore', 'اكتشف', 'compass'), nb('chats', 'الدردشة', 'chat'), nb('friends', 'الأصدقاء', 'users'), nb('profile', 'أنا', 'user'))));
   show(); loadThreads().catch(() => {}); refreshBell();
 }
 render();
